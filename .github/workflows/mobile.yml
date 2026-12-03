@@ -1,0 +1,49 @@
+name: Generate Mobile Vegetation
+on:
+  push:
+    paths: ['.github/workflows/mobile.yml', 'scripts/generate_mobile.py']
+  workflow_dispatch:
+    inputs:
+      species:
+        description: Vegetation species
+        type: choice
+        options: [COCONUT, ARECA, BANANA, OAK, PINE, WILLOW]
+        default: COCONUT
+      seed:
+        description: Positive integer for a new tree variation
+        type: string
+        default: '42'
+permissions:
+  contents: read
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      BLENDER_VERSION: '4.5.14'
+      TREE_PRESET: ${{ inputs.species || 'COCONUT' }}
+      TREE_SEED: ${{ inputs.seed || '42' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure Blender user directory
+        run: echo "BLENDER_USER_RESOURCES=$RUNNER_TEMP/blender-user" >> "$GITHUB_ENV"
+      - name: Install Blender
+        run: |
+          curl --fail --location --retry 3 -o /tmp/blender.tar.xz "https://download.blender.org/release/Blender4.5/blender-${BLENDER_VERSION}-linux-x64.tar.xz"
+          tar -xJf /tmp/blender.tar.xz -C /tmp
+          echo "/tmp/blender-${BLENDER_VERSION}-linux-x64" >> "$GITHUB_PATH"
+      - name: Install upstream Modular Tree
+        if: ${{ env.TREE_PRESET == 'OAK' || env.TREE_PRESET == 'PINE' || env.TREE_PRESET == 'WILLOW' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/mtree
+          gh release download --repo GoodPie/modular_tree --pattern '*-linux_x64.zip' --dir /tmp/mtree
+          blender --command extension install-file -r user_default /tmp/mtree/*-linux_x64.zip
+      - name: Generate real 3D geometry and export
+        run: blender -b --factory-startup --python-exit-code 1 --python scripts/generate_mobile.py -- --species "$TREE_PRESET" --seed "$TREE_SEED"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobile-vegetation
+          path: mobile-output/
+          if-no-files-found: error
