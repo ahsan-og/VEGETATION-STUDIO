@@ -1,0 +1,42 @@
+name: Generate TreeForge Palm
+on:
+  push:
+    paths: ['.github/workflows/treeforge.yml', 'scripts/generate_treeforge.py']
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: Tree variation (integer)
+        type: string
+        default: '42'
+      height:
+        description: Total height in metres (3-25)
+        type: string
+        default: '13'
+permissions:
+  contents: read
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TREE_SEED: ${{ inputs.seed || '42' }}
+      TREE_HEIGHT: ${{ inputs.height || '13' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install TreeForge from your fork
+        run: |
+          git clone --depth 1 https://github.com/ahsan-og/treeforge.git treeforge-source
+          git -C treeforge-source rev-parse HEAD
+          python -m pip install ./treeforge-source
+      - name: Generate palms and verify triangle budgets
+        run: python scripts/generate_treeforge.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: treeforge-coconut
+          path: treeforge-output/
+          if-no-files-found: error
