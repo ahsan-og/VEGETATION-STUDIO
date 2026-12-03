@@ -1,0 +1,53 @@
+name: Generate Arbaro Palm
+on:
+  push:
+    paths: ['.github/workflows/arbaro.yml', 'scripts/convert_arbaro.py']
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: Palm variation
+        type: string
+        default: '42'
+permissions:
+  contents: read
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      TREE_SEED: ${{ inputs.seed || '42' }}
+      BLENDER_VERSION: '4.5.14'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+      - name: Build actual Arbaro engine
+        run: |
+          git clone --depth 1 https://github.com/ahsan-og/arbaro.git arbaro-source
+          git -C arbaro-source rev-parse HEAD
+          cd arbaro-source
+          mkdir -p bin
+          find src -name '*.java' -print > sources.txt
+          javac -encoding ISO-8859-1 -d bin @sources.txt
+      - name: Generate native palm OBJ
+        run: |
+          mkdir -p arbaro-output
+          # Legacy CLI consumes an extra argument after each UV flag.
+          java -cp arbaro-source/bin net.sourceforge.arbaro.arbaro --format OBJ --seed "$TREE_SEED" --uvstems yes --uvleaves yes --output arbaro-output/arbaro_palm.obj arbaro-source/trees/palm.xml
+          test -s arbaro-output/arbaro_palm.obj
+      - name: Install Blender
+        run: |
+          curl --fail --location --retry 3 -o /tmp/blender.tar.xz "https://download.blender.org/release/Blender4.5/blender-${BLENDER_VERSION}-linux-x64.tar.xz"
+          tar -xJf /tmp/blender.tar.xz -C /tmp
+          echo "/tmp/blender-${BLENDER_VERSION}-linux-x64" >> "$GITHUB_PATH"
+      - name: Texture, optimize and render
+        run: blender -b --factory-startup --python-exit-code 1 --python scripts/convert_arbaro.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arbaro-palm
+          path: arbaro-output/
+          if-no-files-found: error
