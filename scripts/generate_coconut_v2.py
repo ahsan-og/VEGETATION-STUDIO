@@ -68,7 +68,10 @@ if a.species=="COCONUT":
     req=urllib.request.Request("https://api.polyhaven.com/files/palm_tree_bark",headers={"User-Agent":"Mangandi-Studios/1.0"})
     with urllib.request.urlopen(req,timeout=60) as r: maps=json.load(r)
     def load_map(key,noncolor=False):
-        entry=maps[key]["1k"]
+        aliases={"diff":("Diffuse","diff","Color"),"rough":("Rough","rough","Roughness"),"nor_gl":("nor_gl","Normal")}
+        chosen=next((k for k in aliases[key] if k in maps),None)
+        if chosen is None: raise RuntimeError(f"Missing {key} in Poly Haven maps: {list(maps)}")
+        entry=maps[chosen]["1k"]
         item=entry.get("jpg") or entry.get("png")
         if not item: raise RuntimeError(f"Missing 1k texture {key}")
         path=texdir/(key+(".jpg" if "jpg" in entry else ".png"))
@@ -278,7 +281,7 @@ print(json.dumps(report))
 # Render two actual model previews using the same LOD0 geometry.
 if a.species=="COCONUT":
     scene=bpy.context.scene
-    scene.render.engine="CYCLES"; scene.cycles.samples=24
+    scene.render.engine="CYCLES"; scene.cycles.samples=24; scene.cycles.use_denoising=True
     scene.render.resolution_x=900;scene.render.resolution_y=1100;scene.render.resolution_percentage=100
     scene.world.use_nodes=True;scene.world.node_tree.nodes.get("Background").inputs[0].default_value=(.28,.36,.48,1)
     scene.world.node_tree.nodes.get("Background").inputs[1].default_value=.55
