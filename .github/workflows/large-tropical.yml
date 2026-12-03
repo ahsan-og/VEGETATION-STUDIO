@@ -1,0 +1,41 @@
+name: Generate Large Tropical Trees
+on:
+  push:
+    paths: ['.github/workflows/large-tropical.yml', 'scripts/generate_large_tropical.py']
+  workflow_dispatch:
+    inputs:
+      species:
+        description: Tropical tree species
+        type: choice
+        options: [all, banyan, kapok, mango, jamun]
+        default: all
+      seed:
+        description: Tree variation
+        type: string
+        default: '42'
+permissions:
+  contents: read
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      TREE_SPECIES: ${{ inputs.species || 'all' }}
+      TREE_SEED: ${{ inputs.seed || '42' }}
+      BLENDER_VERSION: '4.5.14'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Blender
+        run: |
+          curl --fail --location --retry 3 -o /tmp/blender.tar.xz "https://download.blender.org/release/Blender4.5/blender-${BLENDER_VERSION}-linux-x64.tar.xz"
+          tar -xJf /tmp/blender.tar.xz -C /tmp
+          echo "/tmp/blender-${BLENDER_VERSION}-linux-x64" >> "$GITHUB_PATH"
+      - name: Generate tropical meshes with embedded PBR textures
+        run: blender -b --factory-startup --python-exit-code 1 --python scripts/generate_large_tropical.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: large-tropical-trees
+          path: tropical-output/
+          if-no-files-found: error
