@@ -19,11 +19,12 @@ jobs:
     timeout-minutes: 25
     env:
       BLENDER_VERSION: '4.5.14'
-      BLENDER_USER_RESOURCES: ${{ runner.temp }}/blender-user
       TREE_PRESET: ${{ inputs.preset }}
       TREE_SEED: ${{ inputs.seed }}
     steps:
       - uses: actions/checkout@v4
+      - name: Configure Blender user directory
+        run: echo "BLENDER_USER_RESOURCES=$RUNNER_TEMP/blender-user" >> "$GITHUB_ENV"
       - name: Install Blender
         run: |
           curl --fail --location --retry 3 -o /tmp/blender.tar.xz "https://download.blender.org/release/Blender4.5/blender-${BLENDER_VERSION}-linux-x64.tar.xz"
