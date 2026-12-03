@@ -89,16 +89,31 @@ if a.species=="COCONUT":
             nm=nodes.new("ShaderNodeNormalMap"); nm.inputs["Strength"].default_value=.8
             links.new(node.outputs["Color"],nm.inputs["Color"]); links.new(nm.outputs["Normal"],bs.inputs[socket])
         else: links.new(node.outputs["Color"],bs.inputs[socket])
+        if key=="diff":
+            # Bake a warm grey-brown tint into photographic albedo for glTF.
+            im=node.image; w,h=im.size; pix=np.empty(w*h*4,dtype=np.float32)
+            im.pixels.foreach_get(pix); pix=pix.reshape(h,w,4)
+            pix[...,:3]*=np.array([.68,.60,.49],dtype=np.float32)
+            node.image=texture("Palm_bark_photographic_tinted",pix)
+    bs.inputs["Specular IOR Level"].default_value=.18
     # Fine longitudinal fibres and midrib; still procedural, not a photo scan.
     rib=np.exp(-((x-.5)/.028)**2)
     vein=.035*np.sin(x*math.tau*95+y*4)+.025*np.sin(x*math.tau*171)
     base=np.clip(.77+vein+.07*noise+.14*rib-.16*y**5,.25,1)
-    green=np.dstack((base*.28,base*.48,base*.105,np.ones_like(base)))
+    green=np.dstack((base*.20,base*.36,base*.075,np.ones_like(base)))
     for node in leaf.node_tree.nodes:
         if node.type=="TEX_IMAGE": node.image=texture("Palm_leaf_fibres",green); break
     bsleaf=leaf.node_tree.nodes.get("Principled BSDF")
-    bsleaf.inputs["Roughness"].default_value=.48
-    bsleaf.inputs["Subsurface Weight"].default_value=.06
+    bsleaf.inputs["Roughness"].default_value=.73
+    bsleaf.inputs["Specular IOR Level"].default_value=.18
+    bsleaf.inputs["Subsurface Weight"].default_value=.02
+    palm_leaf_mats=[leaf]
+    for name,tint in [("Young_fronds",(.95,1.12,.90)),("Mature_fronds",(.77,.86,.68)),("Aging_fronds",(1.12,.88,.48))]:
+        m=leaf.copy();m.name=name
+        for node in m.node_tree.nodes:
+            if node.type=="TEX_IMAGE":
+                pix=green.copy();pix[...,:3]*=np.array(tint);node.image=texture(name+"_albedo",np.clip(pix,0,1));break
+        palm_leaf_mats.append(m)
 
 def mesh_object(name,verts,faces,mat,uvs=None):
     me=bpy.data.meshes.new(name); me.from_pydata(verts,[],faces); me.update()
@@ -186,13 +201,13 @@ def broadleaf_lod(level):
 def tropical_lod(level):
     rr=random.Random(a.seed)
     height={"COCONUT":15.0,"ARECA":11.0,"BANANA":2.6}[a.species]
-    radius={"COCONUT":.26,"ARECA":.14,"BANANA":.14}[a.species]
+    radius={"COCONUT":.32,"ARECA":.14,"BANANA":.14}[a.species]
     bend=rr.uniform(1.0,2.4) if a.species!="ARECA" else .15
     n=[64,24,10][level]; sides=[18,12,8][level]
     pts=[(bend*(j/n)**1.8,0,height*j/n) for j in range(n+1)]
-    rs=[radius*(1-.35*j/n)+radius*.50*math.exp(-j/n*18)+radius*.045*math.sin(j*2.5) for j in range(n+1)]
+    rs=[radius*(1-.28*j/n)+radius*.65*math.exp(-j/n*18)+radius*.055*math.sin(j*2.5)+radius*.20*math.exp(-((j/n-.985)/.025)**2) for j in range(n+1)]
     trunk=tube(f"Stem_LOD{level}",pts,rs,sides)
-    vs=[]; fs=[]; uv=[]
+    vs=[]; fs=[]; uv=[]; face_material=[]; active_material=0
     def ribbon(path,widths):
         start=len(vs)
         for j,(pt,w) in enumerate(zip(path,widths)):
@@ -200,50 +215,62 @@ def tropical_lod(level):
             side=Vector((-t.y,t.x,0))
             if side.length<.001: side=Vector((1,0,0))
             side.normalize()
-            vs.extend([pt-side*w,pt+Vector((0,0,w*.14)),pt+side*w])
+            vs.extend([pt-side*w,pt+Vector((0,0,w*.07)),pt+side*w])
         for j in range(len(path)-1):
             for k in range(2):
                 q=start+j*3+k
-                fs.append((q,q+1,q+4,q+3))
-                uv.append(((k/2,j/(len(path)-1)),((k+1)/2,j/(len(path)-1)),((k+1)/2,(j+1)/(len(path)-1)),(k/2,(j+1)/(len(path)-1))))
-    nfr=([21,13,8][level] if a.species=="COCONUT" else [14,10,7][level]) if a.species!="BANANA" else [8,6,5][level]
+                fs.append((q,q+3,q+4,q+1))
+                face_material.append(active_material)
+                uv.append(((k/2,j/(len(path)-1)),(k/2,(j+1)/(len(path)-1)),((k+1)/2,(j+1)/(len(path)-1)),((k+1)/2,j/(len(path)-1))))
+    nfr=([23,13,7][level] if a.species=="COCONUT" else [14,10,7][level]) if a.species!="BANANA" else [8,6,5][level]
     for f in range(nfr):
         angle=f*2.399963+rr.uniform(-.15,.15)
         d=Vector((math.cos(angle),math.sin(angle),0)); side=Vector((-d.y,d.x,0))
-        origin=Vector((bend,0,height-(f%3)*.11))
-        length=({"COCONUT":5.1,"ARECA":2.4,"BANANA":2.1}[a.species])*rr.uniform(.78,1.12)
-        lift=rr.uniform(.7,2.3)
-        tier=f/nfr
-        tilt=(1-tier)*.56-.24 if a.species=="COCONUT" else 0
-        def center(t): return origin+d*(length*t*(1-abs(tilt)*.32))+Vector((0,0,lift*math.sin(math.pi*t)+length*tilt*t-length*.35*t*t))
+        tier=f/max(1,nfr-1)
+        origin=Vector((bend,0,height-tier*.52))+d*(.12+tier*.08)
+        length=({"COCONUT":5.0,"ARECA":2.4,"BANANA":2.1}[a.species])*rr.uniform(.81,1.12)
+        lift=rr.uniform(.85,1.65)
+        if a.species=="COCONUT":
+            active_material=1 if tier<.20 else (0 if tier<.50 else (2 if tier<.89 else 3))
+            pitch=math.radians(68-90*tier+rr.uniform(-8,8))
+            if tier<.17: length*=.74
+            horizontal=max(.20,math.cos(pitch))
+            def center(t): return origin+d*(length*t*horizontal)+side*(.24*math.sin(math.pi*t)*math.sin(f*1.7))+Vector((0,0,length*math.sin(pitch)*t+lift*math.sin(math.pi*t)-length*(.22+.23*tier)*t*t))
+        else:
+            def center(t): return origin+d*(length*t)+Vector((0,0,lift*math.sin(math.pi*t)-length*.35*t*t))
         if a.species=="BANANA":
             steps=[12,8,5][level]
             path=[center(i/steps) for i in range(steps+1)]
             widths=[max(.008,.40*math.sin(math.pi*i/steps)**.75) for i in range(steps+1)]
             ribbon(path,widths)
         else:
-            ribbon([center(i/8) for i in range(9)],[.035*(1-i/9) for i in range(9)])
-            count=([50,22,8][level] if a.species=="COCONUT" else [28,16,7][level])
+            steps=[9,7,4][level]
+            ribbon([center(i/steps) for i in range(steps+1)],[.048*(1-i/(steps+1)) for i in range(steps+1)])
+            count=([42,17,6][level] if a.species=="COCONUT" else [28,16,7][level])
             for j in range(count):
-                t=.09+.86*j/max(1,count-1); c=center(t)
+                t=.15+.80*j/max(1,count-1)
                 for sign in (-1,1):
-                    w=length*.23*math.sin(math.pi*t)**.7*rr.uniform(.85,1.12)
-                    tip=c+side*(sign*w)+d*(length*.13)+Vector((0,0,-w*rr.uniform(.45,.75)))
-                    mid=c.lerp(tip,.5)+Vector((0,0,w*.16))
-                    ribbon([c,mid,tip],[.009,max(.018,w*.045),.0015])
+                    tt=min(.98,max(.12,t+sign*.004+rr.uniform(-.003,.003)));c=center(tt)
+                    w=length*.205*math.sin(math.pi*tt)**.72*rr.uniform(.86,1.12)
+                    tip=c+side*(sign*w)+d*(length*rr.uniform(.055,.105))+Vector((0,0,-w*rr.uniform(.23,.58)))
+                    mid=c.lerp(tip,.51)+Vector((0,0,w*.09))
+                    ribbon([c,mid,tip],[.012,max(.022,w*.057),.002])
     leaves=mesh_object(f"Fronds_LOD{level}",vs,fs,leaf,uv)
+    if a.species=="COCONUT":
+        for mat in palm_leaf_mats[1:]: leaves.data.materials.append(mat)
+        for poly,idx in zip(leaves.data.polygons,face_material): poly.material_index=idx
     if a.species=="COCONUT" and level<2:
         # Real fruit geometry, clustered under the crown, varied ripeness.
         fruit_materials=[]
-        for i,color in enumerate(((.25,.38,.065,1),(.39,.43,.10,1),(.43,.25,.085,1))):
+        for i,color in enumerate(((.12,.23,.035,1),(.19,.29,.055,1),(.25,.16,.045,1))):
             m=bpy.data.materials.new("Coconut_husk_"+str(i));m.diffuse_color=color;m.use_nodes=True
-            bs=m.node_tree.nodes.get("Principled BSDF");bs.inputs["Base Color"].default_value=color;bs.inputs["Roughness"].default_value=.72
+            bs=m.node_tree.nodes.get("Principled BSDF");bs.inputs["Base Color"].default_value=color;bs.inputs["Roughness"].default_value=.78;bs.inputs["Specular IOR Level"].default_value=.18
             fruit_materials.append(m)
         fruit=[]
         for i in range(9 if level==0 else 4):
             ang=i*2.39996; rradius=rr.uniform(.20,.48)
             bpy.ops.mesh.primitive_uv_sphere_add(segments=10 if level==0 else 6,ring_count=6 if level==0 else 4,location=(bend+math.cos(ang)*rradius,math.sin(ang)*rradius,height-.48-rr.uniform(0,.32)))
-            ob=bpy.context.object;ob.scale=(.125,.14,.21);ob.rotation_euler=(rr.uniform(-.5,.5),rr.uniform(-.5,.5),ang)
+            ob=bpy.context.object;ob.scale=(.14,.145,.205);ob.rotation_euler=(rr.uniform(-.5,.5),rr.uniform(-.5,.5),ang)
             ob.data.materials.append(fruit_materials[i%3])
             for poly in ob.data.polygons: poly.use_smooth=True
             fruit.append(ob)
@@ -254,7 +281,7 @@ def tropical_lod(level):
         return [trunk,leaves,fruitob]
     return [trunk,leaves]
 
-report={"species":a.species,"seed":a.seed,"source":"Modular Tree branches" if woody else "custom botanical tropical meshes","textures":"Poly Haven photographed bark diffuse/normal/roughness; procedural leaf and husk" if a.species=="COCONUT" else "procedural color maps","lods":[]}
+report={"version":"2.2","species":a.species,"seed":a.seed,"source":"Modular Tree branches" if woody else "custom botanical tropical meshes","textures":"Poly Haven photographed bark diffuse/normal/roughness; procedural leaf and husk" if a.species=="COCONUT" else "procedural color maps","lods":[]}
 all_objects=[]
 for level,budget in enumerate([20000,5000,1000]):
     objs=broadleaf_lod(level) if woody else tropical_lod(level)
@@ -284,8 +311,8 @@ if a.species=="COCONUT":
     scene.render.engine="CYCLES"; scene.cycles.samples=24; scene.cycles.use_denoising=True
     scene.render.resolution_x=900;scene.render.resolution_y=1100;scene.render.resolution_percentage=100
     scene.world.use_nodes=True;scene.world.node_tree.nodes.get("Background").inputs[0].default_value=(.28,.36,.48,1)
-    scene.world.node_tree.nodes.get("Background").inputs[1].default_value=.55
-    bpy.ops.object.light_add(type="SUN",location=(4,-5,18));bpy.context.object.rotation_euler=(.5,-.4,-.4);bpy.context.object.data.energy=2.5
+    scene.world.node_tree.nodes.get("Background").inputs[1].default_value=.75
+    bpy.ops.object.light_add(type="SUN",location=(4,-5,18));bpy.context.object.rotation_euler=(.5,-.4,-.4);bpy.context.object.data.energy=1.7
     bpy.ops.object.camera_add()
     cam=bpy.context.object;scene.camera=cam;cam.data.type="ORTHO"
     for name,loc,target,scale in [("full_tree",(23,-30,15),(1,0,8),20),("crown_detail",(15,-19,19),(1,0,14),12)]:
